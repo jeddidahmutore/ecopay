@@ -25,11 +25,15 @@ class ScamCheck {
   bool get isSafe => warnings.isEmpty;
 }
 
+/// Know your customer level. Verified customers get higher sending limits.
+enum KycLevel { basic, verified }
+
 class WalletProvider extends ChangeNotifier {
   WalletProvider({
     required ExchangeRateService rates,
     required TransferRepository repository,
     bool withDemoData = true,
+    this.kycLevel = KycLevel.basic,
   })  : _rates = rates,
         _repository = repository {
     if (withDemoData) {
@@ -70,6 +74,70 @@ class WalletProvider extends ChangeNotifier {
 
   /// Payments made while offline, waiting to be sent. Keyed by activity id.
   final Map<String, void Function()> _queue = {};
+
+  KycLevel kycLevel;
+
+  /// Sending limits per transfer and per day, in cents, by KYC level.
+  static const limits = {
+    KycLevel.basic: (perTransfer: 30000, daily: 50000),
+    KycLevel.verified: (perTransfer: 200000, daily: 500000),
+  };
+
+  int get perTransferLimitCents => limits[kycLevel]!.perTransfer;
+  int get dailyLimitCents => limits[kycLevel]!.daily;
+
+  /// Money sent abroad today, including fees.
+  int get sentTodayCents {
+    final now = DateTime.now();
+    return _activities
+        .where((a) =>
+            a.kind == ActivityKind.sendAbroad &&
+            a.createdAt.year == now.year &&
+            a.createdAt.month == now.month &&
+            a.createdAt.day == now.day)
+        .fold(0, (sum, a) => sum + a.amountCents);
+  }
+
+  /// A plain language reason why [cents] cannot be sent right now, or null.
+  String? limitError(int cents) {
+    final verifyHint = kycLevel == KycLevel.basic ? ' Verify your identity in Profile to raise your limits.' : '';
+    if (cents > perTransferLimitCents) {
+      return 'You can send up to ${Money.formatWithCurrency(perTransferLimitCents, sendCurrency)} per transfer.$verifyHint';
+    }
+    final left = dailyLimitCents - sentTodayCents;
+    if (cents > left) {
+      return 'This is over your daily limit. You can send ${Money.formatWithCurrency(left < 0 ? 0 : left, sendCurrency)} more today.$verifyHint';
+    }
+    return null;
+  }
+
+  /// Zimbabwe national ID, for example 63-123456 A 12.
+  static bool isValidNationalId(String id) =>
+      RegExp(r'^\d{2}-?\d{6,7}\s?[A-Za-z]\s?\d{2}$').hasMatch(id.trim());
+
+  /// Simulated identity check. A real build would send the ID photo and selfie
+  /// to a KYC provider and wait for the result.
+  Future<bool> verifyIdentity({required String fullName, required String idNumber, required bool photosTaken}) async {
+    error = null;
+    if (fullName.trim().split(RegExp(r'\s+')).length < 2) {
+      error = 'Enter your full name as it appears on your ID';
+    } else if (!isValidNationalId(idNumber)) {
+      error = 'Enter a valid national ID number, for example 63-123456 A 12';
+    } else if (!photosTaken) {
+      error = 'Take a photo of your ID and a selfie';
+    }
+    if (error != null) {
+      notifyListeners();
+      return false;
+    }
+    loading = true;
+    notifyListeners();
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    kycLevel = KycLevel.verified;
+    loading = false;
+    notifyListeners();
+    return true;
+  }
 
   Quote? quote;
   String? error;
@@ -203,6 +271,13 @@ class WalletProvider extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final limit = limitError(sendCents);
+    if (limit != null) {
+      error = limit;
+      quote = null;
+      notifyListeners();
+      return;
+    }
     loading = true;
     error = null;
     quote = null;
@@ -230,6 +305,12 @@ class WalletProvider extends ChangeNotifier {
     if (current == null) return null;
     if (offline) {
       error = 'You are offline. Go online to send abroad.';
+      notifyListeners();
+      return null;
+    }
+    final limit = limitError(current.sendCents);
+    if (limit != null) {
+      error = limit;
       notifyListeners();
       return null;
     }

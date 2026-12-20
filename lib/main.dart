@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'demo.dart';
 import 'screens/home_screen.dart';
 import 'screens/lock_screen.dart';
 import 'screens/login_screen.dart';
@@ -13,21 +14,32 @@ import 'theme/app_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const EcoPayApp());
+  runApp(EcoPayApp(demo: DemoConfig.fromUri(Uri.base)));
 }
 
 class EcoPayApp extends StatelessWidget {
-  const EcoPayApp({super.key, this.authService});
+  const EcoPayApp({super.key, this.authService, this.demo = const DemoConfig({})});
 
   /// Allows tests to inject a fake auth service.
   final AuthService? authService;
+
+  /// Demo link settings (sample session and deep links). Off by default.
+  final DemoConfig demo;
 
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(
-          create: (_) => AuthProvider(authService ?? AuthService())..restore(),
+          create: (_) {
+            final auth = AuthProvider(authService ?? AuthService());
+            if (demo.enabled) {
+              auth.startDemoSession(DemoConfig.email);
+            } else {
+              auth.restore();
+            }
+            return auth;
+          },
         ),
         ChangeNotifierProvider(
           create: (_) => WalletProvider(
@@ -41,7 +53,7 @@ class EcoPayApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
         builder: (context, child) => _LockLayer(child: child!),
-        home: const _AuthGate(),
+        home: _AuthGate(demo: demo),
       ),
     );
   }
@@ -49,7 +61,9 @@ class EcoPayApp extends StatelessWidget {
 
 /// Shows the login screen or the wallet depending on the session.
 class _AuthGate extends StatelessWidget {
-  const _AuthGate();
+  const _AuthGate({required this.demo});
+
+  final DemoConfig demo;
 
   @override
   Widget build(BuildContext context) {
@@ -60,7 +74,9 @@ class _AuthGate extends StatelessWidget {
       case AuthStatus.signedOut:
         return const LoginScreen();
       case AuthStatus.signedIn:
-        return const HomeScreen();
+        return demo.enabled
+            ? DemoLauncher(config: demo, child: HomeScreen(initialTab: demo.tab))
+            : const HomeScreen();
     }
   }
 }

@@ -19,6 +19,22 @@ class AuthProvider extends ChangeNotifier {
   bool locked = false;
   String? lockError;
 
+  /// Wrong PINs in a row on the lock screen. At [maxUnlockAttempts] the
+  /// session is ended and the user must sign in again.
+  int failedUnlocks = 0;
+  static const maxUnlockAttempts = 5;
+
+  /// True when the session was started by the demo link (sample data, no storage).
+  bool demo = false;
+
+  /// Starts a sample session for screenshots and demos without touching storage.
+  void startDemoSession(String demoEmail) {
+    demo = true;
+    email = demoEmail;
+    status = AuthStatus.signedIn;
+    notifyListeners();
+  }
+
   void lock() {
     if (status != AuthStatus.signedIn || !appLockEnabled || locked) return;
     locked = true;
@@ -27,12 +43,21 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<bool> unlock(String pin) async {
-    final ok = await _service.verifyPin(pin);
+    final ok = demo ? pin.length == 4 : await _service.verifyPin(pin);
     if (ok) {
       locked = false;
       lockError = null;
+      failedUnlocks = 0;
     } else {
-      lockError = 'Wrong PIN. Try again.';
+      failedUnlocks++;
+      final left = maxUnlockAttempts - failedUnlocks;
+      if (left <= 0) {
+        await signOut();
+        error = 'Too many wrong PINs. Sign in again to keep your wallet safe.';
+        notifyListeners();
+        return false;
+      }
+      lockError = 'Wrong PIN. $left ${left == 1 ? 'try' : 'tries'} left.';
     }
     notifyListeners();
     return ok;
@@ -44,6 +69,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> restore() async {
+    if (demo) return;
     email = await _service.restoreSession();
     status = email == null ? AuthStatus.signedOut : AuthStatus.signedIn;
     notifyListeners();
@@ -69,6 +95,8 @@ class AuthProvider extends ChangeNotifier {
     await _service.signOut();
     email = null;
     locked = false;
+    failedUnlocks = 0;
+    demo = false;
     status = AuthStatus.signedOut;
     notifyListeners();
   }

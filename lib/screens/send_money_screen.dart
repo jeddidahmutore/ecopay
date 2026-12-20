@@ -7,8 +7,13 @@ import '../theme/app_theme.dart';
 import '../utils/money.dart';
 import '../widgets/ui.dart';
 
+/// Values to start the form with, for example from a "send again" tap or a demo link.
+typedef SendPrefill = ({String name, String phone, String amount, String currency, bool autoQuote});
+
 class SendMoneyScreen extends StatefulWidget {
-  const SendMoneyScreen({super.key});
+  const SendMoneyScreen({super.key, this.prefill});
+
+  final SendPrefill? prefill;
 
   @override
   State<SendMoneyScreen> createState() => _SendMoneyScreenState();
@@ -26,8 +31,17 @@ class _SendMoneyScreenState extends State<SendMoneyScreen> {
   @override
   void initState() {
     super.initState();
+    final p = widget.prefill;
+    if (p != null) {
+      _name.text = p.name;
+      _phone.text = p.phone;
+      _amount.text = p.amount;
+      _currency = p.currency;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.read<WalletProvider>().clearQuote();
+      if (!mounted) return;
+      context.read<WalletProvider>().clearQuote();
+      if (p != null && p.autoQuote) _getQuote();
     });
   }
 
@@ -180,6 +194,14 @@ class _SendMoneyScreenState extends State<SendMoneyScreen> {
                 decoration: const InputDecoration(labelText: 'You send', prefixText: 'USD '),
                 onChanged: (_) => context.read<WalletProvider>().clearQuote(),
                 validator: (v) => Money.parseToCents(v ?? '') == null ? 'Enter an amount above zero' : null,
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Limit: ${Money.formatWithCurrency(wallet.perTransferLimitCents, 'USD')} per transfer, '
+                  '${Money.formatWithCurrency((wallet.dailyLimitCents - wallet.sentTodayCents).clamp(0, wallet.dailyLimitCents), 'USD')} left today',
+                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                ),
               ),
               if (wallet.error != null) ErrorText(wallet.error!),
               if (quote != null) ...[

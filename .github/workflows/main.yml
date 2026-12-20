@@ -1,4 +1,3 @@
-
 name: Flutter CI
 
 on:
@@ -6,94 +5,54 @@ on:
     branches: [ main, 'glass-*', 'feature/**' ]
   pull_request:
     branches: [ main ]
-  workflow_dispatch:   # adds a manual "Run workflow" button
+  workflow_dispatch:
 
 jobs:
-  build:
+  test:
+    name: Analyze, test and screenshot
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: write
     steps:
-      - name: Get the code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - run: flutter build web --release
+      - name: Screenshots of every page
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+          python3 -m http.server 8080 --directory build/web &
+          sleep 2
+          mkdir -p docs/screenshots
+          node tool/screenshots.mjs http://localhost:8080 docs/screenshots
+      - name: Commit refreshed screenshots
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/screenshots
+          git diff --cached --quiet || (git commit -m "Update app screenshots [skip ci]" && git push)
 
-      - name: Install Java (needed for Android builds)
-        uses: actions/setup-java@v4
+  android:
+    name: Android APK build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-
-      - name: Get packages
-        run: flutter pub get
-
-      - name: Check code
-        run: flutter analyze --no-fatal-infos
-
-      - name: Run tests
-        run: flutter test
-
-      - name: Build Android APK
-        run: flutter build apk --release
-
-      - name: Save the APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: ecopay-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
-
-          
-  windows:
-    runs-on: windows-latest
-    steps:
-      - name: Get the code
-        uses: actions/checkout@v4
-
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - name: Get packages
-        run: flutter pub get
-
-      - name: Build Windows app
-        run: flutter build windows --release
-
-      - name: Save the Windows app
-        uses: actions/upload-artifact@v4
-        with:
-          name: ecopay-windows
-          path: build/windows/x64/runner/Release/
-
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Get the code
-        uses: actions/checkout@v4
-
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - name: Get packages
-        run: flutter pub get
-
-      - name: Build web app for Chrome and Edge
-        run: |
-          flutter build web --release --no-web-resources-cdn
-          # Relative base so the app runs from any folder or preview host.
-          sed -i 's|<base href="/">|<base href="./">|' build/web/index.html
-
-      - name: Save the web app
-        uses: actions/upload-artifact@v4
-        with:
-          name: ecopay-web
-          path: build/web
+      - name: Add platform folders if missing
+        run: "[ -d android ] || flutter create --platforms=android --org com.jephtahmutore --project-name ecopay ."
+      - run: flutter pub get
+      - run: flutter build apk --release

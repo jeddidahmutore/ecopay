@@ -8,6 +8,7 @@ import '../theme/app_theme.dart';
 import '../utils/money.dart';
 import '../widgets/ui.dart';
 import 'dashboard_tab.dart';
+import 'verify_identity_screen.dart';
 
 class ProfileTab extends StatelessWidget {
   const ProfileTab({super.key});
@@ -17,6 +18,7 @@ class ProfileTab extends StatelessWidget {
     final auth = context.watch<AuthProvider>();
     final wallet = context.watch<WalletProvider>();
     final name = firstNameFrom(auth.email);
+    final verified = wallet.kycLevel == KycLevel.verified;
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 32),
@@ -54,22 +56,71 @@ class ProfileTab extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: AppColors.mint.withValues(alpha: 0.18),
+                          color: (verified ? AppColors.mint : AppColors.warning).withValues(alpha: 0.18),
                           borderRadius: BorderRadius.circular(20),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.verified_rounded, size: 14, color: AppColors.mint),
-                            SizedBox(width: 4),
-                            Text('Verified account',
-                                style: TextStyle(color: AppColors.mint, fontSize: 12, fontWeight: FontWeight.w700)),
+                            Icon(verified ? Icons.verified_rounded : Icons.shield_outlined,
+                                size: 14, color: verified ? AppColors.mint : AppColors.warning),
+                            const SizedBox(width: 4),
+                            Text(verified ? 'Verified account' : 'Basic account',
+                                style: TextStyle(
+                                    color: verified ? AppColors.mint : AppColors.warning,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700)),
                           ],
                         ),
                       ),
                     ],
                   ),
                 ),
+              ],
+            ),
+          ),
+        ),
+        const SectionHeader('Limits'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: AppCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.speed_rounded, color: AppColors.mint),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                          '${Money.formatWithCurrency(wallet.perTransferLimitCents, 'USD')} per transfer, '
+                          '${Money.formatWithCurrency(wallet.dailyLimitCents, 'USD')} a day',
+                          style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: (wallet.sentTodayCents / wallet.dailyLimitCents).clamp(0, 1).toDouble(),
+                    minHeight: 6,
+                    color: AppColors.mint,
+                    backgroundColor: AppColors.surface,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text('${Money.formatWithCurrency(wallet.sentTodayCents, 'USD')} sent today',
+                    style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                if (!verified) ...[
+                  const SizedBox(height: 12),
+                  GradientButton(
+                    key: const Key('verifyIdentity'),
+                    onPressed: () => openPage(context, const VerifyIdentityScreen()),
+                    child: const Text('Verify identity to raise limits'),
+                  ),
+                ],
               ],
             ),
           ),
